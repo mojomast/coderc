@@ -1,0 +1,447 @@
+// Prisma Schema for CoderColossusussy
+// Database: PostgreSQL
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// USER MANAGEMENT
+// ============================================
+
+model User {
+  id            String   @id @default(cuid())
+  discordId     String   @unique
+  username      String
+  discriminator String?
+  avatar        String?
+  email         String?
+  role          UserRole @default(USER)
+  
+  // Competitive stats
+  elo           Int      @default(1500)
+  totalXP       Int      @default(0)
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  computers   Computer[]
+  projects    Project[]
+  sessions    SessionParticipant[]
+  challenges  ChallengeSubmission[]
+  following   UserFollow[]          @relation("Following")
+  followers   UserFollow[]          @relation("Followers")
+  achievements UserAchievement[]
+  
+  @@index([discordId])
+  @@index([username])
+  @@map("users")
+}
+
+enum UserRole {
+  USER
+  MODERATOR
+  ADMIN
+}
+
+model UserFollow {
+  id          String   @id @default(cuid())
+  followerId  String
+  followingId String
+  createdAt   DateTime @default(now())
+
+  follower  User @relation("Following", fields: [followerId], references: [id], onDelete: Cascade)
+  following User @relation("Followers", fields: [followingId], references: [id], onDelete: Cascade)
+
+  @@unique([followerId, followingId])
+  @@index([followerId])
+  @@index([followingId])
+  @@map("user_follows")
+}
+
+// ============================================
+// 8-BIT COMPUTER & PROJECTS
+// ============================================
+
+model Computer {
+  id          String         @id @default(cuid())
+  name        String
+  description String?
+  memorySize  Int            @default(65536) // 64KB default
+  cpuSpeed    Int            @default(1000000) // 1MHz default
+  palette     String[]       // Color palette (hex codes)
+  
+  ownerId     String
+  owner       User           @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  
+  visibility  Visibility     @default(PRIVATE)
+  
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  projects    Project[]
+  sessions    Session[]
+  
+  @@index([ownerId])
+  @@map("computers")
+}
+
+model Project {
+  id          String     @id @default(cuid())
+  name        String
+  description String?
+  sourceCode  String     @db.Text
+  compiled    Bytes?
+  
+  computerId  String
+  computer    Computer   @relation(fields: [computerId], references: [id], onDelete: Cascade)
+  
+  authorId    String
+  author      User       @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  
+  visibility  Visibility @default(PRIVATE)
+  featured    Boolean    @default(false)
+  likes       Int        @default(0)
+  views       Int        @default(0)
+  
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  assets      Asset[]
+  
+  @@index([computerId])
+  @@index([authorId])
+  @@index([featured])
+  @@map("projects")
+}
+
+enum Visibility {
+  PRIVATE
+  UNLISTED
+  PUBLIC
+}
+
+model Asset {
+  id          String     @id @default(cuid())
+  name        String
+  type        AssetType
+  data        Bytes
+  metadata    Json?
+  
+  projectId   String
+  project     Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  
+  createdAt   DateTime   @default(now())
+
+  @@index([projectId])
+  @@index([type])
+  @@map("assets")
+}
+
+enum AssetType {
+  SPRITE
+  SOUND
+  MUSIC
+  TILEMAP
+  FONT
+}
+
+// ============================================
+// COLLABORATIVE SESSIONS
+// ============================================
+
+model Session {
+  id          String               @id @default(cuid())
+  name        String
+  description String?
+  
+  computerId  String
+  computer    Computer             @relation(fields: [computerId], references: [id], onDelete: Cascade)
+  
+  status      SessionStatus        @default(ACTIVE)
+  maxUsers    Int                  @default(10)
+  
+  // Session state
+  currentCode String?              @db.Text
+  cpuState    Json?                // Serialized CPU state
+  memoryState Bytes?               // Full memory dump
+  
+  // Recording
+  isRecording Boolean              @default(false)
+  recording   SessionRecording?
+  
+  // Invite system
+  inviteCode  String?              @unique
+  
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+  expiresAt   DateTime?
+
+  participants SessionParticipant[]
+  snapshots    SessionSnapshot[]
+  
+  @@index([computerId])
+  @@index([status])
+  @@index([inviteCode])
+  @@map("sessions")
+}
+
+enum SessionStatus {
+  ACTIVE
+  PAUSED
+  ENDED
+}
+
+model SessionParticipant {
+  id         String            @id @default(cuid())
+  
+  sessionId  String
+  session    Session           @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  
+  userId     String
+  user       User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  role       ParticipantRole   @default(VIEWER)
+  cursorPosition Json?          // { line, column } for collaborative editing
+  lastActivity   DateTime       @default(now())
+  joinedAt   DateTime          @default(now())
+  leftAt     DateTime?
+
+  @@unique([sessionId, userId])
+  @@index([sessionId])
+  @@index([userId])
+  @@map("session_participants")
+}
+
+enum ParticipantRole {
+  OWNER
+  EDITOR
+  VIEWER
+}
+
+model SessionSnapshot {
+  id          String   @id @default(cuid())
+  
+  sessionId   String
+  session     Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  
+  code        String   @db.Text
+  cpuState    Json     // Registers, flags, PC, SP, cycles
+  memoryState Bytes    // Full 64KB dump
+  
+  description String?  // Optional snapshot label
+  createdAt   DateTime @default(now())
+
+  @@index([sessionId])
+  @@index([createdAt])
+  @@map("session_snapshots")
+}
+
+model SessionRecording {
+  id          String   @id @default(cuid())
+  
+  sessionId   String   @unique
+  session     Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  
+  events      Json     // Array of {timestamp, type, data} events
+  duration    Int      // Total recording duration in milliseconds
+  
+  startedAt   DateTime
+  endedAt     DateTime?
+  
+  @@index([startedAt])
+  @@map("session_recordings")
+}
+
+// ============================================
+// COMPETITIVE PROGRAMMING
+// ============================================
+
+model Challenge {
+  id          String               @id @default(cuid())
+  title       String
+  description String               @db.Text
+  difficulty  Difficulty
+  category    String
+  
+  testCases   Json                 // Array of input/output test cases
+  constraints Json?                // CPU cycles, memory limits, etc.
+  
+  featured    Boolean              @default(false)
+  published   Boolean              @default(false)
+  
+  points      Int                  @default(100)
+  
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  submissions ChallengeSubmission[]
+  tournaments TournamentChallenge[]
+  
+  @@index([difficulty])
+  @@index([featured])
+  @@index([published])
+  @@map("challenges")
+}
+
+enum Difficulty {
+  BEGINNER
+  EASY
+  MEDIUM
+  HARD
+  EXPERT
+}
+
+model ChallengeSubmission {
+  id          String            @id @default(cuid())
+  
+  challengeId String
+  challenge   Challenge         @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+  
+  userId      String
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  code        String            @db.Text
+  language    String            @default("assembly")
+  
+  status      SubmissionStatus
+  score       Int?
+  executionTime Int?            // milliseconds
+  memoryUsed  Int?              // bytes
+  
+  result      Json?             // Detailed test results
+  
+  submittedAt DateTime          @default(now())
+
+  @@index([challengeId])
+  @@index([userId])
+  @@index([status])
+  @@map("challenge_submissions")
+}
+
+enum SubmissionStatus {
+  PENDING
+  RUNNING
+  ACCEPTED
+  WRONG_ANSWER
+  TIME_LIMIT
+  MEMORY_LIMIT
+  RUNTIME_ERROR
+  COMPILATION_ERROR
+}
+
+// ============================================
+// TOURNAMENTS & LEADERBOARDS
+// ============================================
+
+model Tournament {
+  id          String               @id @default(cuid())
+  name        String
+  description String               @db.Text
+  
+  startTime   DateTime
+  endTime     DateTime
+  
+  status      TournamentStatus     @default(UPCOMING)
+  maxParticipants Int?
+  
+  prizePool   String?
+  rules       Json?
+  
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  challenges  TournamentChallenge[]
+  leaderboard LeaderboardEntry[]
+  
+  @@index([status])
+  @@index([startTime])
+  @@map("tournaments")
+}
+
+enum TournamentStatus {
+  UPCOMING
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+model TournamentChallenge {
+  id           String     @id @default(cuid())
+  
+  tournamentId String
+  tournament   Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  
+  challengeId  String
+  challenge    Challenge  @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+  
+  order        Int
+  points       Int        @default(100)
+
+  @@unique([tournamentId, challengeId])
+  @@index([tournamentId])
+  @@map("tournament_challenges")
+}
+
+model LeaderboardEntry {
+  id           String     @id @default(cuid())
+  
+  tournamentId String
+  tournament   Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  
+  userId       String
+  
+  score        Int        @default(0)
+  rank         Int?
+  
+  updatedAt    DateTime   @updatedAt
+
+  @@unique([tournamentId, userId])
+  @@index([tournamentId, score])
+  @@map("leaderboard_entries")
+}
+
+// ============================================
+// ACHIEVEMENTS
+// ============================================
+
+model Achievement {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String
+  icon        String
+  category    String
+  points      Int      @default(0)
+  
+  criteria    Json     // Conditions to unlock
+  
+  createdAt   DateTime @default(now())
+
+  users       UserAchievement[]
+  
+  @@index([category])
+  @@map("achievements")
+}
+
+model UserAchievement {
+  id            String      @id @default(cuid())
+  
+  userId        String
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  achievementId String
+  achievement   Achievement @relation(fields: [achievementId], references: [id], onDelete: Cascade)
+  
+  unlockedAt    DateTime    @default(now())
+  progress      Json?       // For progressive achievements
+
+  @@unique([userId, achievementId])
+  @@index([userId])
+  @@map("user_achievements")
+}

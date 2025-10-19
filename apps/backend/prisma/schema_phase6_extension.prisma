@@ -1,0 +1,140 @@
+// Phase 6 - Profile, Leaderboard, and Social Layer Schema Extensions
+// These models extend the existing schema for Phase 6 features
+// Run: npx prisma migrate dev --name phase6_profiles_social
+
+model UserProfile {
+  id            String   @id @default(cuid())
+  userId        String   @unique
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  displayName   String?
+  bio           String?  @db.Text
+  location      String?
+  website       String?
+  
+  // Stats
+  totalXP       Int      @default(0)
+  level         Int      @default(1)
+  elo           Int      @default(1000)
+  
+  // Counters
+  challengesCompleted Int @default(0)
+  tournamentsWon      Int @default(0)
+  totalSubmissions    Int @default(0)
+  
+  // Timestamps
+  lastActiveAt  DateTime @default(now())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  @@index([elo])
+  @@index([totalXP])
+  @@map("user_profiles")
+}
+
+model Badge {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String
+  icon        String   // Emoji or icon identifier
+  rarity      BadgeRarity
+  
+  // Unlock criteria
+  criteria    Json     // Conditions to earn this badge
+  
+  createdAt   DateTime @default(now())
+  
+  users       UserBadge[]
+  
+  @@index([rarity])
+  @@map("badges")
+}
+
+enum BadgeRarity {
+  COMMON
+  UNCOMMON
+  RARE
+  EPIC
+  LEGENDARY
+}
+
+model UserBadge {
+  id          String   @id @default(cuid())
+  
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  badgeId     String
+  badge       Badge    @relation(fields: [badgeId], references: [id], onDelete: Cascade)
+  
+  earnedAt    DateTime @default(now())
+  
+  @@unique([userId, badgeId])
+  @@index([userId])
+  @@map("user_badges")
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  
+  userId    String
+  
+  type      NotificationType
+  title     String
+  message   String           @db.Text
+  data      Json?            // Additional context data
+  
+  read      Boolean          @default(false)
+  
+  createdAt DateTime         @default(now())
+  
+  @@index([userId, read])
+  @@index([createdAt])
+  @@map("notifications")
+}
+
+enum NotificationType {
+  CHALLENGE_WIN
+  TOURNAMENT_START
+  TOURNAMENT_WIN
+  NEW_FOLLOWER
+  MENTION
+  BADGE_EARNED
+  ACHIEVEMENT_UNLOCKED
+  LEVEL_UP
+}
+
+model ActivityFeed {
+  id          String       @id @default(cuid())
+  
+  userId      String
+  
+  type        ActivityType
+  description String       @db.Text
+  metadata    Json?
+  
+  visibility  Visibility   @default(PUBLIC)
+  
+  createdAt   DateTime     @default(now())
+  
+  @@index([userId])
+  @@index([createdAt])
+  @@index([visibility])
+  @@map("activity_feed")
+}
+
+enum ActivityType {
+  CHALLENGE_COMPLETED
+  TOURNAMENT_WON
+  BADGE_EARNED
+  LEVEL_UP
+  ACHIEVEMENT_UNLOCKED
+  PROJECT_PUBLISHED
+}
+
+// Extension to existing User model:
+// Add to User model:
+//   profile      UserProfile?
+//   badges       UserBadge[]
+//   notifications Notification[]
+//   activities   ActivityFeed[]
